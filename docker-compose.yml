@@ -1,0 +1,116 @@
+version: '3.8'
+
+services:
+  # Base de datos PostgreSQL
+  postgres:
+    image: postgres:15-alpine
+    container_name: appointments_db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin123
+      POSTGRES_DB: appointments
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - microservices_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d appointments"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # pgAdmin para gestión de base de datos
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: appointments_pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@admin.com
+      PGADMIN_DEFAULT_PASSWORD: admin123
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+    networks:
+      - microservices_network
+
+  # API Gateway
+  api-gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    container_name: api_gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - APPOINTMENTS_SERVICE_URL=http://appointments-service:8001
+      - NOTIFICATIONS_SERVICE_URL=http://notifications-service:8002
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - microservices_network
+    restart: unless-stopped
+
+  # Servicio de Citas
+  appointments-service:
+    build:
+      context: ./appointments-service
+      dockerfile: Dockerfile
+    container_name: appointments_service
+    ports:
+      - "8001:8001"
+    environment:
+      - DATABASE_URL=postgresql://admin:admin123@postgres:5432/appointments
+      - NOTIFICATIONS_SERVICE_URL=http://notifications-service:8002
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - microservices_network
+    restart: unless-stopped
+
+  # Servicio de Notificaciones
+  notifications-service:
+    build:
+      context: ./notifications-service
+      dockerfile: Dockerfile
+    container_name: notifications_service
+    ports:
+      - "8002:8002"
+    environment:
+      - DATABASE_URL=postgresql://admin:admin123@postgres:5432/appointments
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - microservices_network
+    restart: unless-stopped
+
+  # N8N para automatización
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: n8n_automation
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=admin
+      - N8N_BASIC_AUTH_PASSWORD=admin123
+      - WEBHOOK_URL=https://your-ngrok-url.ngrok.io/
+      - GENERIC_TIMEZONE=America/Mexico_City
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      - microservices_network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  n8n_data:
+
+networks:
+  microservices_network:
+    driver: bridge

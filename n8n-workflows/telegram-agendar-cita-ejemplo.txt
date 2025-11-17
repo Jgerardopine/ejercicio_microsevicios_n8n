@@ -1,0 +1,125 @@
+# Ejemplo de Workflow N8N: Agendar Cita
+# Este es un ejemplo conceptual del flujo en N8N
+
+WORKFLOW: Agendar Cita por Telegram
+
+NODOS:
+
+1. TELEGRAM TRIGGER
+   - Trigger: On message
+   - Bot: @tu_bot_name
+   - Activar: Updates
+
+2. FUNCTION - Extraer Datos
+   - Código:
+     ```javascript
+     const message = $input.first().json.message.text;
+     const userId = $input.first().json.message.from.id;
+     
+     return {
+       json: {
+         message: message,
+         userId: userId,
+         timestamp: new Date().toISOString()
+       }
+     };
+     ```
+
+3. HTTP REQUEST - Listar Doctores
+   - Method: GET
+   - URL: http://api-gateway:8000/api/doctors
+   - Response: JSON
+
+4. AI AGENT - Extraer Información
+   - Prompt: "Del siguiente mensaje, extrae: nombre del doctor, fecha deseada, hora, y motivo de consulta. Mensaje: {{$json.message}}"
+   - Model: GPT-3.5 o similar
+   - Output: JSON estructurado
+
+5. FUNCTION - Validar y Formatear
+   - Código:
+     ```javascript
+     const data = $input.first().json;
+     
+     // Validar fecha (debe ser futura)
+     const appointmentDate = new Date(data.fecha + ' ' + data.hora);
+     if (appointmentDate < new Date()) {
+       return {
+         json: {
+           error: true,
+           message: "La fecha debe ser en el futuro"
+         }
+       };
+     }
+     
+     // Buscar doctor por nombre
+     const doctors = $node["HTTP Request"].json;
+     const doctor = doctors.find(d => 
+       d.name.toLowerCase().includes(data.doctor.toLowerCase())
+     );
+     
+     if (!doctor) {
+       return {
+         json: {
+           error: true,
+           message: "Doctor no encontrado"
+         }
+       };
+     }
+     
+     return {
+       json: {
+         patient_id: 1, // En producción, buscar por userId
+         doctor_id: doctor.id,
+         appointment_date: appointmentDate.toISOString(),
+         reason: data.motivo
+       }
+     };
+     ```
+
+6. IF - Verificar Errores
+   - Condition: {{$json.error}} is false
+
+7. HTTP REQUEST - Crear Cita
+   - Method: POST
+   - URL: http://api-gateway:8000/api/appointments
+   - Headers: Content-Type: application/json
+   - Body: {{$json}}
+
+8. TELEGRAM SEND MESSAGE - Confirmación
+   - Chat ID: {{$node["Telegram Trigger"].json.message.chat.id}}
+   - Message: 
+     ```
+     ✅ Cita agendada exitosamente!
+     
+     📋 Detalles:
+     - ID de cita: #{{$json.id}}
+     - Doctor: Dr. {{$json.doctor_name}}
+     - Fecha: {{$json.appointment_date}}
+     - Motivo: {{$json.reason}}
+     
+     Recibirás un recordatorio 24 horas antes.
+     ```
+
+9. TELEGRAM SEND MESSAGE - Error (branch del IF)
+   - Chat ID: {{$node["Telegram Trigger"].json.message.chat.id}}
+   - Message: 
+     ```
+     ❌ No pude procesar tu solicitud.
+     
+     Error: {{$json.message}}
+     
+     Por favor intenta de nuevo con el formato:
+     "Quiero agendar cita con [Doctor] para el [fecha] a las [hora] por [motivo]"
+     ```
+
+CONEXIONES:
+1 → 2 → 3 → 4 → 5 → 6
+                    ↓ (true)
+                    7 → 8
+                    ↓ (false)
+                    9
+
+CONFIGURACIÓN ADICIONAL:
+- Activar workflow: ON
+- Webhook mode: Production
+- Execution: Save
